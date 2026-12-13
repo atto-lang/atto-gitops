@@ -6,9 +6,9 @@ const epoch=x=>typeof x==='bigint'&&x>=0n&&x<=MAX;
 const record=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const ticket_keys=['scope','epoch','baseline','desired','plan'];
 const matches=(a,b)=>record(b,ticket_keys)&&ticket_keys.every(k=>a[k]===b[k]);
-export function create_reconciler(scope,observed,initial_epoch=0n) {
+function build_reconciler(scope,observed,initial_epoch,initial_active) {
  if(!digest(scope)||!digest(observed)||!epoch(initial_epoch))throw Error('invalid initial inventory');
- let generation=initial_epoch, active=null;
+ let generation=initial_epoch, active=initial_active;
  const snapshot=()=>({epoch:generation,observed,active:active?{phase:active.phase,ticket:{...active.ticket}}:null});
  const reject=()=>({status:'REJECTED',deployment_authorized:false});
  function reserve(request) {
@@ -37,4 +37,21 @@ export function create_reconciler(scope,observed,initial_epoch=0n) {
   return reject();
  }
  return {snapshot,reserve,report:(t,o,v)=>finish(t,o,v,false),recover:(t,o,v)=>finish(t,o,v,true)};
+}
+
+export function create_reconciler(scope,observed,initial_epoch=0n) {
+ return build_reconciler(scope,observed,initial_epoch,null);
+}
+// Restore only from independently trusted durable state. This validates shape,
+// not provenance or whether a snapshot is the newest committed state.
+export function restore_reconciler(scope,s) {
+ if(!digest(scope)||!record(s,['epoch','observed','active'])||!epoch(s.epoch)||!digest(s.observed))throw Error('invalid snapshot');
+ let active=null;
+ if(s.active!==null){
+  if(!record(s.active,['phase','ticket'])||!['PENDING','UNKNOWN'].includes(s.active.phase))throw Error('invalid phase');
+  const t=s.active.ticket;
+  if(!record(t,ticket_keys)||t.scope!==scope||t.epoch!==s.epoch||t.epoch===0n||t.baseline!==s.observed||!digest(t.desired)||!digest(t.plan))throw Error('invalid active ticket');
+  active={phase:s.active.phase,ticket:Object.freeze({...t})};
+ }
+ return build_reconciler(scope,s.observed,s.epoch,active);
 }
