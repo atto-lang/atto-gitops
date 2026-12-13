@@ -23,3 +23,4 @@ jobs:
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           node --version
           node test/reconciliation.test.mjs
+          node test/durable.test.mjs
