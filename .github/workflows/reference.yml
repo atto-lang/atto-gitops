@@ -29,3 +29,4 @@ jobs:
           node test/durable.test.mjs
           node test/sqlite.test.mjs
           node test/stage-admission.test.mjs
+          node test/stage-journal.test.mjs
