@@ -14,6 +14,9 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
       - name: Verify source identity and execute reference
         env:
           EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -24,3 +27,4 @@ jobs:
           node --version
           node test/reconciliation.test.mjs
           node test/durable.test.mjs
+          node test/sqlite.test.mjs
