@@ -28,3 +28,4 @@ jobs:
           node test/reconciliation.test.mjs
           node test/durable.test.mjs
           node test/sqlite.test.mjs
+          node test/stage-admission.test.mjs
