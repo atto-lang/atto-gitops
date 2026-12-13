@@ -4,7 +4,7 @@ import {existsSync} from 'node:fs';
 import {initial_record} from './durable.mjs';
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$(?![\s\S])/.test(x);
 const valid_record=x=>typeof x==='string'&&x.length>0&&x.length<=4096;
-function connect(path,create){
+export function connect(path,create){
  if(typeof path!=='string'||!path||path===':memory:'||(!create&&!existsSync(path)))throw Error('missing durable database');
  const db=new DatabaseSync(path);
  try{
