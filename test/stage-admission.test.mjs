@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {initial_record,open_reconciler} from '../src/durable.mjs';
+import {bind_stage_admission,observed_fingerprint} from '../src/stage-admission.mjs';
+const hex=n=>n.toString(16).padStart(64,'0'),scope=hex(1),a=hex(2),b=hex(3),c=hex(4),d=hex(5);
+const start=[{id:'A',artifacts:[a]},{id:'B',artifacts:[c]}],middle=[{id:'A',artifacts:[a,b]},{id:'B',artifacts:[c]}],goal=[{id:'A',artifacts:[b]},{id:'B',artifacts:[c]}];
+const observed={scope,revision:hex(6),cohorts:start},baseline=observed_fingerprint(observed);
+const intent={previous:{id:'old'},desired:{id:'new'},workspace:{rebuild:['A']},inventory:{start,goal,seams:[]}};
+const make=(over={})=>({plan:{actions:[],deployment_authorized:false},previous_fingerprint:a,desired_fingerprint:b,rollout:{status:'FOUND',stages:[start,middle,goal],deployment_authorized:false},global_model_route_found:true,deployment_authorized:false,requires_authenticated_live_inventory:true,evidence:'FIXED_TOPOLOGY_HOST_REFERENCE_ONLY',...over});
+function db(raw=initial_record(scope,baseline)){let value=raw;const store={hook:null,read:()=>value,compare_and_swap:(old,next)=>{if(store.hook){const f=store.hook;store.hook=null;f()}if(value!==old)return false;value=next;return true}};return store}
+let checks=0;
+const eq=(a,b)=>{assert.deepEqual(a,b);checks++};
+function blocked(preview,o=observed,i=intent,epoch=0n,expected){const store=db(),old=store.read(),r=bind_stage_admission(preview)(scope,store,epoch,o,i);eq(r.status,expected);eq(r.deployment_authorized,false);eq(Object.hasOwn(r,'ticket'),false);eq(store.read(),old)}
+const reserve=bind_stage_admission(()=>make());
+const store=db(),r=reserve(scope,store,0n,observed,intent);
+eq(r.status,'RESERVED');eq(r.next,middle);eq(r.ticket.baseline,baseline);eq(r.ticket.scope,scope);eq(r.ticket.desired,b);eq(r.deployment_authorized,false);
+eq(reserve(scope,store,1n,observed,intent).status,'ACTIVE_OPERATION');
+const ctl=open_reconciler(scope,store);eq(ctl.report(r.ticket,'NOT_APPLIED',baseline).status,'NOT_APPLIED');
+eq(reserve(scope,store,0n,observed,intent).status,'STALE_INVENTORY');
+const reversed={...observed,cohorts:[...start].reverse()};eq(observed_fingerprint(reversed),baseline);
+eq(observed_fingerprint({...observed,revision:d})===baseline,false);
+eq(reserve(scope,db(),0n,reversed,{inventory:intent.inventory,workspace:intent.workspace,desired:intent.desired,previous:intent.previous}).ticket.plan,r.ticket.plan);
+for(const status of ['NO_ROUTE','INCOMPATIBLE_ENDPOINT','BUDGET_EXHAUSTED'])blocked(()=>make({rollout:{status,stages:[],deployment_authorized:false}}),observed,intent,0n,'NO_VERIFIED_ROUTE');
+for(const route of [[goal],[start,goal],[start,middle],[start,middle,middle,goal],[start,[{id:'A',artifacts:[a,b]},{id:'C',artifacts:[c]}],goal]])blocked(()=>make({rollout:{status:'FOUND',stages:route,deployment_authorized:false}}),observed,intent,0n,'INVALID_ROUTE');
+blocked(()=>make({deployment_authorized:true}),observed,intent,0n,'INVALID_PREVIEW');
+blocked(()=>make({plan:{deployment_authorized:true}}),observed,intent,0n,'INVALID_PREVIEW');
+blocked(()=>make({global_model_route_found:false}),observed,intent,0n,'INVALID_PREVIEW');
+blocked(()=>make(),{...observed,revision:d},intent,0n,'STALE_INVENTORY');
+blocked(()=>make(),observed,{...intent,inventory:{...intent.inventory,start:goal}},0n,'STALE_COHORT');
+blocked(()=>make({rollout:{status:'FOUND',stages:[start],deployment_authorized:false}}),observed,{...intent,inventory:{...intent.inventory,goal:start}},0n,'NO_CHANGE');
+blocked(()=>{throw Error('unavailable')},observed,intent,0n,'INVALID_OR_UNAVAILABLE');
+const changed=reserve(scope,db(),0n,observed,{...intent,workspace:{rebuild:['B']}});eq(changed.status,'RESERVED');eq(changed.ticket.plan===r.ticket.plan,false);
+const db2=db();let winner;db2.hook=()=>{winner=reserve(scope,db2,0n,observed,intent)};const loser=reserve(scope,db2,0n,observed,intent);eq(winner.status,'RESERVED');eq(loser.status,'CONFLICT');eq(Object.hasOwn(loser,'next'),false);eq(Object.hasOwn(loser,'ticket'),false);
+const db3=db();db3.compare_and_swap=()=>{throw Error('lost acknowledgment')};const unknown=reserve(scope,db3,0n,observed,intent);eq(unknown.status,'STORE_OUTCOME_UNKNOWN');eq(Object.hasOwn(unknown,'ticket'),false);eq(Object.hasOwn(unknown,'next'),false);
+console.log(JSON.stringify({checks,scope:'STAGE_ADMISSION_ADVISORY_REFERENCE'}));
